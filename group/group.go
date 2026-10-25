@@ -39,6 +39,7 @@ const (
 	CategoryLights       = "Lights"
 	CategorySwitches     = "Switches"
 	CategoryThermometers = "Thermometers"
+	CategoryWeather      = "Weather"
 	CategorySensors      = "Sensors"
 	CategoryPower        = "Power"
 	CategoryButtons      = "Buttons"
@@ -47,7 +48,7 @@ const (
 
 // Categories are the kinds above, in their order.
 var Categories = []string{
-	CategoryFans, CategoryLights, CategorySwitches, CategoryThermometers, CategorySensors, CategoryPower, CategoryButtons, CategoryOther,
+	CategoryFans, CategoryLights, CategorySwitches, CategoryThermometers, CategoryWeather, CategorySensors, CategoryPower, CategoryButtons, CategoryOther,
 }
 
 // IGroupType is the type groups are registered with.
