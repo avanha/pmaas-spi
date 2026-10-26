@@ -1,9 +1,9 @@
 package format
 
 import (
-	"strconv"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 )
 
@@ -81,6 +81,11 @@ func number(v any) (float64, bool) {
 
 // Count is a whole number with commas between the thousands, for a counter: Count(1234567) is "1,234,567". A number that is not whole is
 // rounded, and anything that is not a number is nothing.
+//
+// The standard library has nothing for this (fmt has no thousands separator), and it is done by hand here to keep this module free of
+// dependencies, which every plugin would otherwise inherit. If the pages are ever to be translated, or numbers shown in other forms
+// (other separators, percentages, "1.2k"), this is a good candidate for golang.org/x/text/message instead:
+// message.NewPrinter(language.English).Sprintf("%d", n) is the same thing, by locale.
 func Count(v any) string {
 	var n int64
 
