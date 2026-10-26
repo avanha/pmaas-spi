@@ -1,6 +1,7 @@
 package format
 
 import (
+	"strconv"
 	"fmt"
 	"math"
 	"strings"
@@ -76,4 +77,77 @@ func number(v any) (float64, bool) {
 	default:
 		return 0, false
 	}
+}
+
+// Count is a whole number with commas between the thousands, for a counter: Count(1234567) is "1,234,567". A number that is not whole is
+// rounded, and anything that is not a number is nothing.
+func Count(v any) string {
+	var n int64
+
+	switch c := v.(type) {
+	case int:
+		n = int64(c)
+	case int8:
+		n = int64(c)
+	case int16:
+		n = int64(c)
+	case int32:
+		n = int64(c)
+	case int64:
+		n = c
+	case uint:
+		n = int64(c)
+	case uint8:
+		n = int64(c)
+	case uint16:
+		n = int64(c)
+	case uint32:
+		n = int64(c)
+	case uint64:
+		if c > math.MaxInt64 {
+			return ""
+		}
+
+		n = int64(c)
+	default:
+		f, ok := number(v)
+		if !ok || math.IsNaN(f) || math.IsInf(f, 0) || math.Abs(f) > math.MaxInt64 {
+			return ""
+		}
+
+		n = int64(math.Round(f))
+	}
+
+	return groupThousands(n)
+}
+
+// groupThousands is the integer with a comma before each group of three digits.
+func groupThousands(n int64) string {
+	digits := strconv.FormatInt(n, 10)
+	sign := ""
+
+	if n < 0 {
+		sign, digits = "-", digits[1:]
+	}
+
+	if len(digits) <= 3 {
+		return sign + digits
+	}
+
+	var b strings.Builder
+
+	lead := len(digits) % 3
+	if lead > 0 {
+		b.WriteString(digits[:lead])
+	}
+
+	for i := lead; i < len(digits); i += 3 {
+		if b.Len() > 0 {
+			b.WriteByte(',')
+		}
+
+		b.WriteString(digits[i : i+3])
+	}
+
+	return sign + b.String()
 }

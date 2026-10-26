@@ -58,3 +58,18 @@ func TestHumidity(t *testing.T) {
 		}
 	}
 }
+
+func TestCount_PutsCommasBetweenTheThousands(t *testing.T) {
+	for _, c := range []struct {
+		in   any
+		want string
+	}{
+		{0, "0"}, {7, "7"}, {999, "999"}, {1000, "1,000"}, {12345, "12,345"}, {123456, "123,456"}, {1234567, "1,234,567"},
+		{-1234, "-1,234"}, {int32(2048), "2,048"}, {int64(9876543210), "9,876,543,210"}, {uint32(65536), "65,536"}, {uint64(1000000), "1,000,000"},
+		{float64(12345.6), "12,346"}, {float32(1000), "1,000"}, {"abc", ""}, {nil, ""}, {math.NaN(), ""}, {uint64(math.MaxUint64), ""},
+	} {
+		if got := Count(c.in); got != c.want {
+			t.Errorf("Count(%v) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
