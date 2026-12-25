@@ -5,7 +5,7 @@
 // the default, which is Warn until someone says otherwise. A message below the level is dropped before it costs anything.
 // What is set is kept by the server across restarts.
 //
-// A plugin asks for its logger when it is initialised, and logs through it:
+// A plugin asks for its logger when it is initialized, and logs through it:
 //
 //	p.log = logging.For(container)
 //	p.log.Debug("poll finished", "device", name, "took", took)

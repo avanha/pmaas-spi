@@ -17,7 +17,7 @@ func tlmFrame(mutate func([]byte)) map[string][]byte {
 func TestParseEddystoneTLM(t *testing.T) {
 	got, ok := ParseEddystoneTLM(tlmFrame(nil))
 	if !ok {
-		t.Fatal("not recognised")
+		t.Fatal("not recognized")
 	}
 
 	// 0x0bb8 is 3000 mV; 0x1880 is 24.5 degrees; 0x100 = 256 frames; 0x3e8 = 1000 tenths of a second.

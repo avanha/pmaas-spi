@@ -1,4 +1,4 @@
-// Package group is a way to organise entities: a tree of named groups, each with the entities that are in it directly. An assembly
+// Package group is a way to organize entities: a tree of named groups, each with the entities that are in it directly. An assembly
 // builds the tree when it configures the groups plugin. Each group is an entity as well, so that a plugin or an automation can ask
 // what is in one.
 package group

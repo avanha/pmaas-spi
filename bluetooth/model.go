@@ -64,7 +64,7 @@ type Device interface {
 	Hear(a *AdvertisementEvent, now time.Time) Result
 }
 
-// DeviceModel recognises a kind of device nobody configured, and decodes it.
+// DeviceModel recognizes a kind of device nobody configured, and decodes it.
 type DeviceModel interface {
 	Name() string               // "Govee GVH5075"
 	Kind() Kind                 // what entity it is
@@ -196,7 +196,7 @@ func (h *ButtonHandle) Unbind() {
 }
 
 // ConfigureModel is the device at the address, which is of the model: a name for it, and its model without having to
-// recognise it. It is what a builder in a device package returns for a device whose address is fixed. It panics if the address
+// recognize it. It is what a builder in a device package returns for a device whose address is fixed. It panics if the address
 // is not a Bluetooth address, like regexp.MustCompile does for a pattern that can't be: it is written in the program.
 func ConfigureModel(model DeviceModel, address string, name string) ConfiguredDevice {
 	normal, ok := NormalizeAddress(address)

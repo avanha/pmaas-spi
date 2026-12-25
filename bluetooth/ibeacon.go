@@ -12,7 +12,7 @@ const appleCompanyID = 0x004c
 const iBeaconLength = 23
 
 // IBeacon is what an iBeacon frame says: a UUID, a major and a minor number, which a beacon's owner chooses to say whose it
-// is and what it is for, and the measured power, which is the signal strength at one metre.
+// is and what it is for, and the measured power, which is the signal strength at one meter.
 type IBeacon struct {
 	// UUID is 128-bit and lower case, in the form Fields uses: "426c7565-4368-6172-6d42-6561636f6e73".
 	UUID          string

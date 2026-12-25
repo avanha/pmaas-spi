@@ -70,7 +70,7 @@ func TestNotReady(t *testing.T) {
 	err := NotReady("%.1f is not below %.1f", 78.123, 75.0)
 
 	if !errors.Is(err, ErrNotReady) {
-		t.Error("not recognised as not ready")
+		t.Error("not recognized as not ready")
 	}
 
 	reason, ok := NotReadyReason(err)
@@ -82,11 +82,11 @@ func TestNotReady(t *testing.T) {
 		t.Errorf("error text %q", err.Error())
 	}
 
-	// Still recognised when something has wrapped it on the way.
+	// Still recognized when something has wrapped it on the way.
 	wrapped := fmt.Errorf("while running: %w", err)
 
 	if !errors.Is(wrapped, ErrNotReady) {
-		t.Error("a wrapped one is not recognised")
+		t.Error("a wrapped one is not recognized")
 	}
 
 	if reason, ok := NotReadyReason(wrapped); !ok || reason != "78.1 is not below 75.0" {
