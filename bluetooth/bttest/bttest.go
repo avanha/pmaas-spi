@@ -58,6 +58,14 @@ func Known(t testing.TB, data ...string) bluetooth.Fields {
 			known.LocalName = fields.LocalName
 		}
 
+		for uuid, data := range fields.ServiceData {
+			if known.ServiceData == nil {
+				known.ServiceData = make(map[string][]byte)
+			}
+
+			known.ServiceData[uuid] = data
+		}
+
 		for _, uuid := range fields.ServiceUUIDs {
 			found := false
 

@@ -83,3 +83,15 @@ func TestIsTemporaryAddress(t *testing.T) {
 		}
 	}
 }
+
+func TestAddressSuffix(t *testing.T) {
+	for in, want := range map[string]string{
+		"CE:1B:C2:C6:45:44": "4544",
+		"ce-1b-c2-c6-45-44": "4544",
+		"not an address":    "not an address",
+	} {
+		if got := AddressSuffix(in); got != want {
+			t.Errorf("AddressSuffix(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

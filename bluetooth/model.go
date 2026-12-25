@@ -2,6 +2,7 @@ package bluetooth
 
 import (
 	"fmt"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -71,6 +72,27 @@ type DeviceModel interface {
 	NeedsScanResponse() bool    // its data is in scan responses
 	Identify(known Fields) bool // from everything heard of a device so far
 	New() Device
+}
+
+// DefaultNamer is implemented by a DeviceModel whose devices advertise no name of their own, so that the plugin can list one the
+// moment it is recognized, and the person can tell which it is from the list before giving it a name of their own (see
+// ConfigureModel). The name is used only while neither the assembly nor the device has named it. It must be fast, and the same
+// every time for the same address.
+//
+// By convention it says what the device is and ends with the last two bytes of its address: "SwitchBot Outdoor Meter 4544".
+type DefaultNamer interface {
+	DefaultName(address string) string
+}
+
+// AddressSuffix is the last two bytes of the address as four hex digits, for DefaultName: "4544" for "CE:1B:C2:C6:45:44". It is
+// the whole of the address if it is not a Bluetooth address.
+func AddressSuffix(address string) string {
+	normal, ok := NormalizeAddress(address)
+	if !ok {
+		return address
+	}
+
+	return strings.ReplaceAll(normal[len(normal)-5:], ":", "")
 }
 
 // ConfiguredDevice is a device the assembly configured. Usually it is claimed by a fixed address (see Addressed); a phone's
