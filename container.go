@@ -43,6 +43,12 @@ type RenderListOptions struct {
 	Masonry bool
 }
 
+// RenderDetailOptions are the options of a detail page (see IPMAASRenderPlugin.RenderDetail).
+type RenderDetailOptions struct {
+	// Title is the title of the page: the entity's name, unless the plugin that owns it said otherwise.
+	Title string
+}
+
 type HttpHandlerOptions struct {
 	SupportsXsrfValidation bool
 	RequiresXsrfValidation bool
@@ -120,6 +126,19 @@ type IPMAASContainer interface {
 	GetTemplate(templateInfo *TemplateInfo) (CompiledTemplate, error)
 	GetEntityRenderer(entityType reflect.Type) (EntityRenderer, error)
 	RegisterEntityRenderer(entityType reflect.Type, renderFactory EntityRendererFactory)
+
+	// RegisterEntityDetailRenderer gives a type of view value a detail renderer: the body of the page of an entity whose view value
+	// is of that type (see EntityView.Value), which the server serves at EntityRoutePrefix + the entity's id. It is registered
+	// like a renderer is, and the value it is given is an EntityDetail. A type with no detail renderer has no page.
+	RegisterEntityDetailRenderer(entityType reflect.Type, renderFactory EntityRendererFactory)
+
+	// GetEntityDetailRenderer finds the detail renderer of a type of view value, and reports whether there is one.
+	GetEntityDetailRenderer(entityType reflect.Type) (EntityRenderer, bool, error)
+
+	// RegisterEntityDataSource registers a data source, a named query that the charts of the page of an entity of the type ask
+	// for (the server serves it at EntityRoutePrefix + the entity's id + "/data", as the source parameter). entityType is the type
+	// the entity was registered with (see RegisterEntity). See EntityDataSourceFunc.
+	RegisterEntityDataSource(entityType reflect.Type, name string, source EntityDataSourceFunc)
 	EnableStaticContent(staticContentDir string)
 
 	// GetBaseUrl returns the base URL (scheme://host[:port]) that should be used to build absolute
