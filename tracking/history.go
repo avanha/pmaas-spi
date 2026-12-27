@@ -103,12 +103,22 @@ type Transitions struct {
 	Truncated bool
 }
 
+// Run is one run of the server, from the record the history provider keeps of starts and stops.
+type Run struct {
+	// Start is when the run began, as the history provider saw it: a little after the process started.
+	Start time.Time
+	// Stop is when the run ended with a clean stop. It is zero if no clean stop was recorded, which is the case both for
+	// the run that is still going and for one that ended by a crash or a power cut. Such a run ended no later than the
+	// start of the next one.
+	Stop time.Time
+}
+
 // TrackableHistoryRepo is what an entity is given to read its own history. The data comes from whatever stores the
 // entity's tracked samples. All methods are safe to call from any goroutine, and may block on I/O, so a plugin must not
 // call them on its own goroutine.
 type TrackableHistoryRepo interface {
 	// GetMostRecentSample returns the entity's state as of now, as the entity's own tracked struct. It is
-	// SampleAsOf with the current time.
+	// SampleAsOf with the current time, and is counted as a restore (see WithRestore).
 	GetMostRecentSample() ResultOrError[DataSample]
 
 	// SampleAsOf returns the entity's state as of the given time, as the entity's own tracked struct: for each
@@ -127,4 +137,9 @@ type TrackableHistoryRepo interface {
 
 	// Transitions returns the times a field changed value within a range.
 	Transitions(ctx context.Context, query TransitionsQuery) ResultOrError[Transitions]
+
+	// Runs returns the runs of the server that overlap the range (zero To means now), oldest first. It is how a
+	// reader of history can tell that the server restarted, for example to mark restarts on a graph. It says nothing
+	// of the entity: every entity sees the same runs.
+	Runs(ctx context.Context, from time.Time, to time.Time) ResultOrError[[]Run]
 }
