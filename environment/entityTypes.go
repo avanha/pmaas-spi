@@ -124,6 +124,14 @@ type Thermostat struct {
 	LastUpdateTime time.Time
 }
 
+// ITrackingModeHint is optionally implemented by the entity stub of a producer to say how it reports its changes, which the
+// environment plugin uses to choose how the entity it hosts is tracked. TrackingMode returns tracking.ModePush for a
+// producer that tells the plugin when something changes, and tracking.ModePoll for one that has to be asked. Without it,
+// the entity is polled.
+type ITrackingModeHint interface {
+	TrackingMode() int
+}
+
 type IThermostat interface {
 	GetThermostatData() Thermostat
 }

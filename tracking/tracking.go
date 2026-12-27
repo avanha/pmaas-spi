@@ -25,10 +25,19 @@ type Schema struct {
 }
 
 type Config struct {
-	Name                string
-	TrackingMode        int
+	Name         string
+	TrackingMode int
+	// PollIntervalSeconds is how often a polled entity (ModePoll) is sampled.
 	PollIntervalSeconds int
 	Schema              Schema
+
+	// The following apply to ModePush only. A zero value takes the history provider's own default.
+	//
+	// PushDebounce is how long after a change is signaled the entity is sampled, restarted by each further signal, so
+	// that changes that arrive close together (an attribute at a time, in separate messages) make one row.
+	PushDebounce time.Duration
+	// PushMaxWait is the longest a row is held back by a stream of signals that keeps restarting the debounce.
+	PushMaxWait time.Duration
 }
 
 type DataSample struct {
@@ -50,6 +59,22 @@ var TrackableType = reflect.TypeOf((*Trackable)(nil)).Elem()
 type ResultOrError[T any] struct {
 	Error  error
 	Result T
+}
+
+// ChangeSignal is what a history provider hands a push-tracked entity (ModePush) so that the entity can say that its tracked
+// data has changed and should be sampled. It carries no data: the provider reads the entity's Data when it samples. Signal
+// never blocks, may be called from any goroutine, and may be called often: signals that arrive while one is waiting to be
+// handled are coalesced into it.
+type ChangeSignal interface {
+	Signal()
+}
+
+// PushTrackable is a Trackable that is sampled when it says it has changed, not at an interval (ModePush). The provider
+// calls SetChangeSignal when it takes the entity on, on the entity's own goroutine, and may call it with nil when it lets
+// the entity go. An entity must tolerate both. It should signal only when what it has is current, never while it holds its updates for a restore.
+type PushTrackable interface {
+	Trackable
+	SetChangeSignal(ChangeSignal) error
 }
 
 type HistoryAwareTrackable interface {
