@@ -89,3 +89,72 @@ func TestRestoreCoordinator_CancelReleasesLiveTracking(t *testing.T) {
 	var none RestoreCoordinator
 	none.Cancel()
 }
+
+func TestRestoreCoordinator_AnExpectedRepoMakesLiveTrackingWaitUntilItArrivesAndRestores(t *testing.T) {
+	var c RestoreCoordinator
+	c.Expect()
+
+	go func() {
+		time.Sleep(30 * time.Millisecond)
+		gate, ok := c.Begin()
+
+		if !ok {
+			t.Error("the repo arriving after Expect must be allowed to restore")
+			return
+		}
+
+		time.Sleep(20 * time.Millisecond)
+		gate.Open()
+	}()
+
+	start := time.Now()
+
+	if !c.StartLive(5 * time.Second) {
+		t.Fatal("StartLive should have seen the restore finish")
+	}
+
+	if time.Since(start) < 40*time.Millisecond {
+		t.Fatal("StartLive must wait for a repo that was expected, even before it arrived")
+	}
+}
+
+func TestRestoreCoordinator_ExpectedButTheProviderDeclinesReleasesLiveTrackingAtOnce(t *testing.T) {
+	var c RestoreCoordinator
+	c.Expect()
+	c.Cancel()
+
+	start := time.Now()
+
+	if !c.StartLive(time.Hour) || time.Since(start) > time.Second {
+		t.Fatal("a declined entity must not be held back")
+	}
+
+	if _, ok := c.Begin(); ok {
+		t.Fatal("no restore may begin after the provider declined")
+	}
+}
+
+func TestRestoreCoordinator_ExpectedButNothingComesTimesOutAndAbandons(t *testing.T) {
+	var c RestoreCoordinator
+	c.Expect()
+
+	if c.StartLive(20 * time.Millisecond) {
+		t.Fatal("nothing arrived, so StartLive must report that it did not finish")
+	}
+
+	if _, ok := c.Begin(); ok {
+		t.Fatal("a repo that arrives after live tracking started must not restore")
+	}
+}
+
+func TestRestoreCoordinator_ExpectAfterLiveTrackingStartedDoesNothing(t *testing.T) {
+	var c RestoreCoordinator
+	c.StartLive(0)
+	c.Expect()
+
+	start := time.Now()
+
+	if !c.StartLive(time.Hour) || time.Since(start) > time.Second {
+		t.Fatal("Expect after the start of live tracking must not hold anything back")
+	}
+}

@@ -44,6 +44,11 @@ func (g *RestoreGate) IsOpen() bool {
 	}
 }
 
+// IsOpenAndSet reports whether the gate exists and has been opened. Unlike IsOpen, a nil gate is not open here.
+func (g *RestoreGate) IsOpenAndSet() bool {
+	return g != nil && g.IsOpen()
+}
+
 // Done returns a channel that is closed when the gate opens, for use in a select. A nil gate returns a closed channel.
 func (g *RestoreGate) Done() <-chan struct{} {
 	if g == nil {

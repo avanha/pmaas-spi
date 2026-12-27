@@ -135,6 +135,21 @@ type IPMAASContainer interface {
 	// templates or static file content for serving over HTTP.
 	ProvideContentFS(fs fs.FS, prefix string)
 
+	// DeclareHistoryProvider tells the server that this plugin gives the entities of other plugins a history repo, through
+	// their SetHistoryRepo (see tracking.HistoryAwareTrackable). Call it from Init. It is how a plugin whose entities
+	// restore their state from history knows, before any plugin has started, that a repo can be expected, and that it is
+	// worth holding live tracking back for a restore. See HistoryProviderDeclared.
+	DeclareHistoryProvider()
+
+	// HistoryProviderDeclared reports whether a plugin has declared itself a history provider. It is final once the
+	// plugins are started, since the plugins are initialized, and so have declared, before any is started. In a plugin's
+	// Init the answer may not be final.
+	//
+	// An entity that restores state from history calls Expect on its tracking.RestoreCoordinator when it registers, if
+	// this is true, and the provider then either gives it a repo or tells it with SetHistoryRepo(nil) that there will be
+	// none.
+	HistoryProviderDeclared() bool
+
 	// RegisterEntity Registers an entity with server.  This gives it a unique name, which can be used for
 	// further interaction with the entity.
 	//
