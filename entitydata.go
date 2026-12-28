@@ -68,6 +68,9 @@ type DataColumn struct {
 type DataResponse struct {
 	Times   []float64    `json:"times"`
 	Columns []DataColumn `json:"columns"`
+	// Labels is a text for each of the times, for a source whose rows are named and not only measured, such as the address that an
+	// interface changed to. It is left out of the answer when the source has none; if it has any, it has one for each time.
+	Labels []string `json:"labels,omitempty"`
 }
 
 // DataResult is the outcome of a data query: a response, or why there is none.

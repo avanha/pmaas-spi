@@ -2,8 +2,10 @@ package spi_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"math"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -164,5 +166,19 @@ func TestEntityPath_EscapesTheSlashesOfAnId(t *testing.T) {
 
 	if got := spi.EntityDataPath("a b/c", "climate"); got != "/entity/a%20b%2Fc/data?source=climate" {
 		t.Errorf("unexpected path %s", got)
+	}
+}
+
+func TestDataResponse_LabelsAreInTheAnswerOnlyWhenThereAreSome(t *testing.T) {
+	without, err := json.Marshal(spi.DataResponse{Times: []float64{1}, Columns: []spi.DataColumn{}})
+
+	if err != nil || strings.Contains(string(without), "labels") {
+		t.Errorf("a response with no labels is as it was: %v %s", err, without)
+	}
+
+	with, err := json.Marshal(spi.DataResponse{Times: []float64{1, 2}, Columns: []spi.DataColumn{}, Labels: []string{"10.0.0.1", "10.0.0.2"}})
+
+	if err != nil || !strings.Contains(string(with), `"labels":["10.0.0.1","10.0.0.2"]`) {
+		t.Errorf("labels, a text for each time: %v %s", err, with)
 	}
 }
