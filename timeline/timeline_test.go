@@ -393,3 +393,44 @@ func TestBucketWidth_IsTheHoldUnlessTheRangeNeedsMoreThanHalfTheRows(t *testing.
 		t.Errorf("%v", got)
 	}
 }
+
+func TestBuild_BucketsWiderThanARowHoldsDoNotLeaveAGapInsideThem(t *testing.T) {
+	// Rows every minute, held for 3. With so few rows allowed the buckets are 12 minutes wide, so a bucket holds a dozen rows and the
+	// first and the last of them are 11 minutes apart: the stretch between them has rows, and is not a gap. Only the silence from
+	// minute 300 to 400 is.
+	rows := append(every(0, 300, 1), every(400, 600, 1)...)
+	repo := &fakeRepo{changes: changes(int64(1)), rows: rows, tooManyRows: true}
+	config := reachability()
+	config.Hold = 3 * time.Minute
+	config.MaxRows = 100
+
+	segments, err := Build(context.Background(), repo, at(0), at(600), at(1000), config)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if repo.bucketQuery.Bucket.Width <= config.Hold {
+		t.Fatalf("the test needs buckets wider than the hold: %v", repo.bucketQuery.Bucket.Width)
+	}
+
+	// The silence is found to within a bucket: it starts after the last row of the bucket that has minute 300, and ends at the first
+	// row of the bucket that has minute 400.
+	if len(segments) != 3 || segments[0].State != 1 || segments[1].State != NoData || segments[2].State != 1 {
+		t.Fatalf("one gap and no more: %+v", segments)
+	}
+
+	if segments[1].Start.Before(at(300)) || segments[1].Start.After(at(300).Add(config.Hold+repo.bucketQuery.Bucket.Width)) ||
+		segments[1].End.After(at(400)) || segments[1].End.Before(at(400).Add(-repo.bucketQuery.Bucket.Width)) {
+		t.Errorf("the gap is where the silence is, to within a bucket: %+v", segments[1])
+	}
+
+	// Without a silence there is no gap at all.
+	repo = &fakeRepo{changes: changes(int64(1)), rows: every(0, 600, 1), tooManyRows: true}
+
+	segments, err = Build(context.Background(), repo, at(0), at(600), at(1000), config)
+
+	if err != nil || len(segments) != 1 || segments[0].State != 1 || !segments[0].Start.Equal(at(0)) || !segments[0].End.Equal(at(600)) {
+		t.Errorf("no gap: %v %+v", err, segments)
+	}
+}

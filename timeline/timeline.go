@@ -223,20 +223,21 @@ func appendSegment(segments []Segment, next Segment) []Segment {
 // observedSpans are the stretches of the range in which the field is known: from each row of the history, for as long as a value is
 // taken to hold, less what the config excludes. The newest row before the range still holds into it.
 func observedSpans(ctx context.Context, repo tracking.TrackableHistoryRepo, from time.Time, end time.Time, config Config) ([]Span, error) {
-	times, err := rowTimes(ctx, repo, from, end, config)
+	rows, err := rowSpans(ctx, repo, from, end, config)
 
 	if err != nil {
 		return nil, err
 	}
 
 	if prior := repo.SampleAsOf(ctx, from); prior.Error == nil && !prior.Result.LastUpdateTime.After(from) {
-		times = append([]time.Time{prior.Result.LastUpdateTime}, times...)
+		rows = append([]Span{{prior.Result.LastUpdateTime, prior.Result.LastUpdateTime}}, rows...)
 	}
 
 	var observed []Span
 
-	for _, rowTime := range times {
-		held := Span{maxTime(rowTime, from), minTime(rowTime.Add(config.Hold), end)}
+	// Each is held from its first row to its last, and then for as long as a value is taken to hold.
+	for _, row := range rows {
+		held := Span{maxTime(row.Start, from), minTime(row.End.Add(config.Hold), end)}
 
 		if !held.End.After(held.Start) {
 			continue
@@ -306,12 +307,12 @@ func minTime(a time.Time, b time.Time) time.Time {
 	return b
 }
 
-// rowTimes are the times of the rows of the range, oldest first. A range with more rows than the config allows is not read row by
-// row: it is read as buckets, with the time of the first and of the last row of each, so what is lost is only a gap inside a bucket.
-// The buckets are as narrow as the rows can be held (a gap inside one is shorter than a row holds, so it is not a gap) and wide
-// enough for the range to fit in half the rows, which makes the gap that can be missed a small part of the range, less than a point
-// of a chart.
-func rowTimes(ctx context.Context, repo tracking.TrackableHistoryRepo, from time.Time, end time.Time, config Config) ([]time.Time, error) {
+// rowSpans are the stretches of the range that the rows are in, oldest first, each from its first row to its last. A range with no
+// more rows than the config allows is read row by row, and each row is a stretch of its own. A range with more is read as buckets,
+// and each bucket is a stretch from its first row to its last, so what is lost is only a gap inside a bucket. The buckets are as
+// narrow as the rows can be held, or wider if the range would need more than half the rows allowed, which makes the gap that can be
+// missed a small part of the range, less than a point of a chart.
+func rowSpans(ctx context.Context, repo tracking.TrackableHistoryRepo, from time.Time, end time.Time, config Config) ([]Span, error) {
 	maxRows := orDefault(config.MaxRows, DefaultMaxRows)
 	rows := repo.Range(ctx, tracking.RangeQuery{
 		From: from, To: end, Fields: []tracking.SeriesField{{Field: config.RowField, Aggregate: tracking.AggregateLast}}, Limit: maxRows})
@@ -321,7 +322,13 @@ func rowTimes(ctx context.Context, repo tracking.TrackableHistoryRepo, from time
 	}
 
 	if !rows.Result.Truncated {
-		return rows.Result.Times, nil
+		spans := make([]Span, len(rows.Result.Times))
+
+		for i, t := range rows.Result.Times {
+			spans[i] = Span{t, t}
+		}
+
+		return spans, nil
 	}
 
 	width := bucketWidth(end.Sub(from), maxRows, config.Hold)
@@ -337,19 +344,23 @@ func rowTimes(ctx context.Context, repo tracking.TrackableHistoryRepo, from time
 		return nil, fmt.Errorf("%w: the range has too many rows", spi.ErrDataBadRequest)
 	}
 
-	var times []time.Time
+	var spans []Span
+	first, last := buckets.Result.Columns[0].Values, buckets.Result.Columns[1].Values
 
 	for i := range buckets.Result.Times {
-		for _, column := range buckets.Result.Columns[:2] {
-			if i < len(column.Values) {
-				if t, ok := column.Values[i].(time.Time); ok && (len(times) == 0 || t.After(times[len(times)-1])) {
-					times = append(times, t)
-				}
-			}
+		if i >= len(first) || i >= len(last) {
+			break
+		}
+
+		start, okStart := first[i].(time.Time)
+		finish, okFinish := last[i].(time.Time)
+
+		if okStart && okFinish {
+			spans = append(spans, Span{start, finish})
 		}
 	}
 
-	return times, nil
+	return spans, nil
 }
 
 // bucketWidth is the width of the buckets that read a range: the time a row is held, or more if the range would need more than half
