@@ -1,0 +1,312 @@
+package timeline
+
+import (
+	"context"
+	"errors"
+	"math"
+	"testing"
+	"time"
+
+	"github.com/avanha/pmaas-spi"
+	"github.com/avanha/pmaas-spi/tracking"
+)
+
+var day = time.Date(2026, 12, 27, 0, 0, 0, 0, time.UTC)
+
+func at(minutes int) time.Time { return day.Add(time.Duration(minutes) * time.Minute) }
+
+// fakeRepo is a history repo with the answers to the questions a timeline asks: the changes of the field, and the times of the rows.
+type fakeRepo struct {
+	tracking.TrackableHistoryRepo
+
+	changes tracking.ResultOrError[tracking.Transitions]
+	rows    []time.Time
+	// tooManyRows says the rows are more than were asked for.
+	tooManyRows bool
+	rowQuery    tracking.RangeQuery
+}
+
+func (r *fakeRepo) Transitions(context.Context, tracking.TransitionsQuery) tracking.ResultOrError[tracking.Transitions] {
+	return r.changes
+}
+
+func (r *fakeRepo) Range(_ context.Context, query tracking.RangeQuery) tracking.ResultOrError[tracking.Series] {
+	r.rowQuery = query
+
+	var series tracking.Series
+
+	for _, row := range r.rows {
+		if !row.Before(query.From) && !row.After(query.To) {
+			series.Times = append(series.Times, row)
+		}
+	}
+
+	series.Truncated = r.tooManyRows
+
+	return tracking.ResultOrError[tracking.Series]{Result: series}
+}
+
+func (r *fakeRepo) SampleAsOf(_ context.Context, when time.Time) tracking.ResultOrError[tracking.DataSample] {
+	var newest time.Time
+
+	for _, row := range r.rows {
+		if !row.After(when) && row.After(newest) {
+			newest = row
+		}
+	}
+
+	if newest.IsZero() {
+		return tracking.ResultOrError[tracking.DataSample]{Error: tracking.ErrNoData}
+	}
+
+	return tracking.ResultOrError[tracking.DataSample]{Result: tracking.DataSample{LastUpdateTime: newest}}
+}
+
+func every(fromMinutes int, toMinutes int, stepMinutes int) []time.Time {
+	var rows []time.Time
+
+	for m := fromMinutes; m <= toMinutes; m += stepMinutes {
+		rows = append(rows, at(m))
+	}
+
+	return rows
+}
+
+func changes(start any, items ...tracking.Transition) tracking.ResultOrError[tracking.Transitions] {
+	return tracking.ResultOrError[tracking.Transitions]{Result: tracking.Transitions{Start: start, Items: items}}
+}
+
+func change(minutes int, value any) tracking.Transition {
+	return tracking.Transition{Time: at(minutes), Value: value}
+}
+
+const (
+	down = 0
+	up   = 1
+)
+
+// reachability is the config of a field of 0 and 1, and a row is taken to hold for ten minutes.
+func reachability() Config {
+	return Config{
+		Field: "Reachability", RowField: "PingPacketLoss", Hold: 10 * time.Minute,
+		StateOf: func(value any) (int, bool) {
+			switch value {
+			case int64(0):
+				return down, true
+			case int64(1):
+				return up, true
+			}
+
+			return 0, false
+		},
+	}
+}
+
+func seg(from int, to int, state int) Segment { return Segment{at(from), at(to), state} }
+
+func equal(a []Segment, b []Segment) bool {
+	if len(a) != len(b) {
+		return false
+	}
+
+	for i := range a {
+		if !a[i].Start.Equal(b[i].Start) || !a[i].End.Equal(b[i].End) || a[i].State != b[i].State {
+			return false
+		}
+	}
+
+	return true
+}
+
+func build(t *testing.T, repo *fakeRepo, config Config, from int, to int) []Segment {
+	t.Helper()
+
+	result, err := Build(context.Background(), repo, at(from), at(to), at(10000), config)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return result
+}
+
+func TestBuild_FollowsTheValueFromItsStartThroughItsChanges(t *testing.T) {
+	repo := &fakeRepo{changes: changes(int64(1), change(60, int64(0)), change(90, int64(1))), rows: every(0, 200, 5)}
+
+	want := []Segment{seg(0, 60, up), seg(60, 90, down), seg(90, 200, up)}
+
+	if got := build(t, repo, reachability(), 0, 200); !equal(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+
+	if q := repo.rowQuery; len(q.Fields) != 1 || q.Fields[0].Field != "PingPacketLoss" || q.Limit != DefaultMaxRows {
+		t.Errorf("the rows are found by the row field: %+v", q)
+	}
+}
+
+func TestBuild_BeforeTheFirstKnownValueIsNoDataAndAValueItDoesNotKnowIsSkipped(t *testing.T) {
+	repo := &fakeRepo{changes: changes(nil, change(60, int64(1)), change(70, int64(7)), change(80, int64(0))), rows: every(0, 100, 5)}
+
+	want := []Segment{seg(0, 60, NoData), seg(60, 80, up), seg(80, 100, down)}
+
+	if got := build(t, repo, reachability(), 0, 100); !equal(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+}
+
+func TestBuild_ASilenceLongerThanARowHoldsIsNoData(t *testing.T) {
+	// Rows every five minutes until minute 100, then none until minute 300.
+	rows := append(every(0, 100, 5), every(300, 400, 5)...)
+	repo := &fakeRepo{changes: changes(int64(1), change(120, int64(0))), rows: rows}
+
+	got := build(t, repo, reachability(), 0, 410)
+
+	// The value changed in the middle of the silence, and the silence is still no data.
+	want := []Segment{seg(0, 110, up), seg(110, 300, NoData), seg(300, 410, down)}
+
+	if !equal(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+}
+
+func TestBuild_ARowBeforeTheRangeStillHoldsIntoItAndNoRowAtAllIsNoData(t *testing.T) {
+	repo := &fakeRepo{changes: changes(int64(1)), rows: []time.Time{at(-5)}}
+
+	if got, want := build(t, repo, reachability(), 0, 100), []Segment{seg(0, 5, up), seg(5, 100, NoData)}; !equal(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+
+	repo.rows = nil
+
+	if got, want := build(t, repo, reachability(), 0, 100), []Segment{seg(0, 100, NoData)}; !equal(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+}
+
+func TestBuild_WhatTheConfigExcludesIsNoData(t *testing.T) {
+	repo := &fakeRepo{changes: changes(int64(1)), rows: every(0, 100, 5)}
+	config := reachability()
+	config.Exclude = func(context.Context, tracking.TrackableHistoryRepo, time.Time, time.Time) ([]Span, error) {
+		return []Span{{at(20), at(50)}}, nil
+	}
+
+	want := []Segment{seg(0, 20, up), seg(20, 50, NoData), seg(50, 110, up)}
+
+	if got := build(t, repo, config, 0, 110); !equal(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+
+	boom := errors.New("boom")
+	config.Exclude = func(context.Context, tracking.TrackableHistoryRepo, time.Time, time.Time) ([]Span, error) {
+		return nil, boom
+	}
+
+	if _, err := Build(context.Background(), repo, at(0), at(110), at(10000), config); !errors.Is(err, boom) {
+		t.Errorf("the error of the exclusion: %v", err)
+	}
+}
+
+func TestBuild_EndsAtNowForARangeThatEndsLaterAndAnEmptyRangeIsNothing(t *testing.T) {
+	repo := &fakeRepo{changes: changes(int64(1)), rows: every(0, 400, 5)}
+
+	got, err := Build(context.Background(), repo, at(0), at(1000), at(200), reachability())
+
+	if err != nil || !equal(got, []Segment{seg(0, 200, up)}) {
+		t.Errorf("%v %+v", err, got)
+	}
+
+	if got, err := Build(context.Background(), repo, at(300), at(100), at(1000), reachability()); err != nil || got != nil {
+		t.Errorf("a range that ends before it starts: %v %+v", err, got)
+	}
+}
+
+func TestBuild_NoHistoryIsNothingAndAFailureOrTooManyChangesOrRowsIsAnError(t *testing.T) {
+	if got, err := Build(context.Background(), nil, at(0), at(100), at(1000), reachability()); err != nil || got != nil {
+		t.Errorf("no repo: %v %+v", err, got)
+	}
+
+	repo := &fakeRepo{changes: tracking.ResultOrError[tracking.Transitions]{Error: tracking.ErrNoData}}
+
+	if got, err := Build(context.Background(), repo, at(0), at(100), at(1000), reachability()); err != nil || got != nil {
+		t.Errorf("no data: %v %+v", err, got)
+	}
+
+	boom := errors.New("boom")
+	repo = &fakeRepo{changes: tracking.ResultOrError[tracking.Transitions]{Error: boom}}
+
+	if _, err := Build(context.Background(), repo, at(0), at(100), at(1000), reachability()); !errors.Is(err, boom) {
+		t.Errorf("a failure is passed on: %v", err)
+	}
+
+	repo = &fakeRepo{changes: tracking.ResultOrError[tracking.Transitions]{Result: tracking.Transitions{Truncated: true}}}
+
+	if _, err := Build(context.Background(), repo, at(0), at(100), at(1000), reachability()); !errors.Is(err, spi.ErrDataBadRequest) {
+		t.Errorf("too many changes: %v", err)
+	}
+
+	repo = &fakeRepo{changes: changes(int64(1)), rows: every(0, 100, 5), tooManyRows: true}
+
+	if _, err := Build(context.Background(), repo, at(0), at(100), at(1000), reachability()); !errors.Is(err, spi.ErrDataBadRequest) {
+		t.Errorf("too many rows: %v", err)
+	}
+}
+
+func TestQueryError_TooManyRowsIsABadRequestAndNoDataIsNotAnError(t *testing.T) {
+	if QueryError(nil) != nil || QueryError(tracking.ErrNoData) != nil {
+		t.Error("no error")
+	}
+
+	if err := QueryError(tracking.ErrTooManyRows); !errors.Is(err, spi.ErrDataBadRequest) {
+		t.Errorf("%v", err)
+	}
+
+	boom := errors.New("boom")
+
+	if QueryError(boom) != boom {
+		t.Error("another error is as it is")
+	}
+}
+
+func TestResponse_IsARowForEachSegmentWithItsEndAndNoValueForNoData(t *testing.T) {
+	response, err := Response([]Segment{seg(0, 10, up), seg(10, 20, NoData)}, nil)
+
+	if err != nil || len(response.Times) != 2 || len(response.Columns) != 2 {
+		t.Fatalf("%v %+v", err, response)
+	}
+
+	state, end := response.Columns[0], response.Columns[1]
+
+	if state.Name != "state" || state.Values[0] == nil || *state.Values[0] != up || state.Values[1] != nil {
+		t.Errorf("states: %+v", state)
+	}
+
+	if end.Name != "end" || end.Unit != "s" || math.Abs(*end.Values[0]-float64(at(10).Unix())) > 0.001 || response.Times[1] != float64(at(10).Unix()) {
+		t.Errorf("ends: %+v %v", end, response.Times)
+	}
+
+	if r, err := Response(nil, nil); err != nil || len(r.Times) != 0 {
+		t.Errorf("no segments is empty: %v %+v", err, r)
+	}
+
+	boom := errors.New("boom")
+
+	if _, err := Response([]Segment{seg(0, 10, up)}, boom); err != boom {
+		t.Errorf("an error is passed on: %v", err)
+	}
+}
+
+func TestSubtract_CutsSpansExactly(t *testing.T) {
+	cut := Subtract([]Span{{at(0), at(100)}}, []Span{{at(10), at(20)}, {at(90), at(120)}})
+
+	if len(cut) != 2 || cut[0] != (Span{at(0), at(10)}) || cut[1] != (Span{at(20), at(90)}) {
+		t.Errorf("%+v", cut)
+	}
+
+	if got := Subtract([]Span{{at(0), at(10)}}, nil); len(got) != 1 {
+		t.Errorf("nothing to cut: %+v", got)
+	}
+
+	if got := Subtract([]Span{{at(10), at(20)}}, []Span{{at(0), at(50)}}); len(got) != 0 {
+		t.Errorf("all cut: %+v", got)
+	}
+}
