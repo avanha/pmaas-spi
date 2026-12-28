@@ -223,19 +223,11 @@ func appendSegment(segments []Segment, next Segment) []Segment {
 // observedSpans are the stretches of the range in which the field is known: from each row of the history, for as long as a value is
 // taken to hold, less what the config excludes. The newest row before the range still holds into it.
 func observedSpans(ctx context.Context, repo tracking.TrackableHistoryRepo, from time.Time, end time.Time, config Config) ([]Span, error) {
-	maxRows := orDefault(config.MaxRows, DefaultMaxRows)
-	rows := repo.Range(ctx, tracking.RangeQuery{
-		From: from, To: end, Fields: []tracking.SeriesField{{Field: config.RowField, Aggregate: tracking.AggregateLast}}, Limit: maxRows})
+	times, err := rowTimes(ctx, repo, from, end, config)
 
-	if err := QueryError(rows.Error); err != nil {
+	if err != nil {
 		return nil, err
 	}
-
-	if rows.Result.Truncated {
-		return nil, fmt.Errorf("%w: the range has too many rows", spi.ErrDataBadRequest)
-	}
-
-	times := rows.Result.Times
 
 	if prior := repo.SampleAsOf(ctx, from); prior.Error == nil && !prior.Result.LastUpdateTime.After(from) {
 		times = append([]time.Time{prior.Result.LastUpdateTime}, times...)
@@ -312,4 +304,62 @@ func minTime(a time.Time, b time.Time) time.Time {
 	}
 
 	return b
+}
+
+// rowTimes are the times of the rows of the range, oldest first. A range with more rows than the config allows is not read row by
+// row: it is read as buckets, with the time of the first and of the last row of each, so what is lost is only a gap inside a bucket.
+// The buckets are as narrow as the rows can be held (a gap inside one is shorter than a row holds, so it is not a gap) and wide
+// enough for the range to fit in half the rows, which makes the gap that can be missed a small part of the range, less than a point
+// of a chart.
+func rowTimes(ctx context.Context, repo tracking.TrackableHistoryRepo, from time.Time, end time.Time, config Config) ([]time.Time, error) {
+	maxRows := orDefault(config.MaxRows, DefaultMaxRows)
+	rows := repo.Range(ctx, tracking.RangeQuery{
+		From: from, To: end, Fields: []tracking.SeriesField{{Field: config.RowField, Aggregate: tracking.AggregateLast}}, Limit: maxRows})
+
+	if err := QueryError(rows.Error); err != nil {
+		return nil, err
+	}
+
+	if !rows.Result.Truncated {
+		return rows.Result.Times, nil
+	}
+
+	width := bucketWidth(end.Sub(from), maxRows, config.Hold)
+	buckets := repo.Range(ctx, tracking.RangeQuery{
+		From: from, To: end, Bucket: tracking.Bucket{Width: width}, Limit: maxRows, Fields: []tracking.SeriesField{
+			{Field: "LastUpdateTime", Aggregate: tracking.AggregateMin}, {Field: "LastUpdateTime", Aggregate: tracking.AggregateMax}}})
+
+	if err := QueryError(buckets.Error); err != nil {
+		return nil, err
+	}
+
+	if buckets.Result.Truncated || len(buckets.Result.Columns) < 2 {
+		return nil, fmt.Errorf("%w: the range has too many rows", spi.ErrDataBadRequest)
+	}
+
+	var times []time.Time
+
+	for i := range buckets.Result.Times {
+		for _, column := range buckets.Result.Columns[:2] {
+			if i < len(column.Values) {
+				if t, ok := column.Values[i].(time.Time); ok && (len(times) == 0 || t.After(times[len(times)-1])) {
+					times = append(times, t)
+				}
+			}
+		}
+	}
+
+	return times, nil
+}
+
+// bucketWidth is the width of the buckets that read a range: the time a row is held, or more if the range would need more than half
+// the rows allowed, rounded up to the second.
+func bucketWidth(span time.Duration, maxRows int, hold time.Duration) time.Duration {
+	width := span / time.Duration(maxRows/2)
+
+	if width < hold {
+		width = hold
+	}
+
+	return (width + time.Second - 1).Truncate(time.Second)
 }

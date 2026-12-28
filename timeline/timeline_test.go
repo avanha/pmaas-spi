@@ -21,9 +21,11 @@ type fakeRepo struct {
 
 	changes tracking.ResultOrError[tracking.Transitions]
 	rows    []time.Time
-	// tooManyRows says the rows are more than were asked for.
-	tooManyRows bool
-	rowQuery    tracking.RangeQuery
+	// tooManyRows says the rows are more than were asked for, and tooManyBuckets that so are the buckets.
+	tooManyRows    bool
+	tooManyBuckets bool
+	rowQuery       tracking.RangeQuery
+	bucketQuery    tracking.RangeQuery
 }
 
 func (r *fakeRepo) Transitions(context.Context, tracking.TransitionsQuery) tracking.ResultOrError[tracking.Transitions] {
@@ -31,6 +33,12 @@ func (r *fakeRepo) Transitions(context.Context, tracking.TransitionsQuery) track
 }
 
 func (r *fakeRepo) Range(_ context.Context, query tracking.RangeQuery) tracking.ResultOrError[tracking.Series] {
+	if !query.Bucket.IsZero() {
+		r.bucketQuery = query
+
+		return tracking.ResultOrError[tracking.Series]{Result: r.buckets(query)}
+	}
+
 	r.rowQuery = query
 
 	var series tracking.Series
@@ -44,6 +52,33 @@ func (r *fakeRepo) Range(_ context.Context, query tracking.RangeQuery) tracking.
 	series.Truncated = r.tooManyRows
 
 	return tracking.ResultOrError[tracking.Series]{Result: series}
+}
+
+// buckets answers a bucketed query for the first and the last time of the rows of each bucket.
+func (r *fakeRepo) buckets(query tracking.RangeQuery) tracking.Series {
+	series := tracking.Series{Columns: make([]tracking.SeriesColumn, 2), Truncated: r.tooManyBuckets}
+	var start time.Time
+
+	for _, row := range r.rows {
+		if row.Before(query.From) || row.After(query.To) {
+			continue
+		}
+
+		bucketStart := row.Truncate(query.Bucket.Width)
+
+		if n := len(series.Times); n == 0 || !bucketStart.Equal(start) {
+			start = bucketStart
+			series.Times = append(series.Times, start)
+			series.Columns[0].Values = append(series.Columns[0].Values, row)
+			series.Columns[1].Values = append(series.Columns[1].Values, row)
+
+			continue
+		}
+
+		series.Columns[1].Values[len(series.Times)-1] = row
+	}
+
+	return series
 }
 
 func (r *fakeRepo) SampleAsOf(_ context.Context, when time.Time) tracking.ResultOrError[tracking.DataSample] {
@@ -244,7 +279,7 @@ func TestBuild_NoHistoryIsNothingAndAFailureOrTooManyChangesOrRowsIsAnError(t *t
 		t.Errorf("too many changes: %v", err)
 	}
 
-	repo = &fakeRepo{changes: changes(int64(1)), rows: every(0, 100, 5), tooManyRows: true}
+	repo = &fakeRepo{changes: changes(int64(1)), rows: every(0, 100, 5), tooManyRows: true, tooManyBuckets: true}
 
 	if _, err := Build(context.Background(), repo, at(0), at(100), at(1000), reachability()); !errors.Is(err, spi.ErrDataBadRequest) {
 		t.Errorf("too many rows: %v", err)
@@ -308,5 +343,53 @@ func TestSubtract_CutsSpansExactly(t *testing.T) {
 
 	if got := Subtract([]Span{{at(10), at(20)}}, []Span{{at(0), at(50)}}); len(got) != 0 {
 		t.Errorf("all cut: %+v", got)
+	}
+}
+
+func TestBuild_ARangeWithTooManyRowsIsReadAsBucketsAndAGapBiggerThanARowHoldsIsStillFound(t *testing.T) {
+	// Rows every minute, held for 3, with nothing from minute 200 to 400. Reading each row is too many, so the first and last row of
+	// each bucket is read, which is the same answer.
+	rows := append(every(0, 200, 1), every(400, 600, 1)...)
+	repo := &fakeRepo{changes: changes(int64(1)), rows: rows, tooManyRows: true}
+	config := reachability()
+	config.Hold = 3 * time.Minute
+
+	segments, err := Build(context.Background(), repo, at(0), at(600), at(1000), config)
+
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := []Segment{{at(0), at(203), 1}, {at(203), at(400), NoData}, {at(400), at(600), 1}}
+
+	if len(segments) != len(want) {
+		t.Fatalf("got %+v, want %+v", segments, want)
+	}
+
+	for i := range want {
+		if segments[i] != want[i] {
+			t.Errorf("segment %d: got %+v, want %+v", i, segments[i], want[i])
+		}
+	}
+
+	if q := repo.bucketQuery; q.Bucket.Width != 3*time.Minute || len(q.Fields) != 2 ||
+		q.Fields[0].Aggregate != tracking.AggregateMin || q.Fields[1].Aggregate != tracking.AggregateMax {
+		t.Errorf("the first and last row time of each bucket, as narrow as a row holds: %+v", q)
+	}
+}
+
+func TestBucketWidth_IsTheHoldUnlessTheRangeNeedsMoreThanHalfTheRows(t *testing.T) {
+	// 7 days in at most 10,000 buckets is 1 minute, less than a row holds.
+	if got := bucketWidth(7*24*time.Hour, 20000, 3*time.Minute); got != 3*time.Minute {
+		t.Errorf("%v", got)
+	}
+
+	// 30 days is 4.32 minutes, and 90 days is 12.96.
+	if got := bucketWidth(30*24*time.Hour, 20000, 3*time.Minute); got != 4*time.Minute+20*time.Second {
+		t.Errorf("%v", got)
+	}
+
+	if got := bucketWidth(90*24*time.Hour, 20000, 3*time.Minute); got != 12*time.Minute+58*time.Second {
+		t.Errorf("%v", got)
 	}
 }
