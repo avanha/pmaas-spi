@@ -181,3 +181,20 @@ func TestFloatAndNumbers_ConvertStoredNumbersAndTreatAnythingElseAsAGap(t *testi
 		t.Error("no value")
 	}
 }
+
+func TestRowResponseCompletedAndFailed(t *testing.T) {
+	response := RowResponse(day, []Scalar{{"a", "s", 1.5}, {"b", "", 2}})
+
+	if len(response.Times) != 1 || response.Times[0] != float64(day.Unix()) || len(response.Columns) != 2 ||
+		response.Columns[0].Name != "a" || response.Columns[0].Unit != "s" || *response.Columns[0].Values[0] != 1.5 || *response.Columns[1].Values[0] != 2 {
+		t.Errorf("%+v", response)
+	}
+
+	if result := <-Completed(response); result.Err != nil || len(result.Response.Columns) != 2 {
+		t.Errorf("%+v", result)
+	}
+
+	if result := <-Failed(spi.ErrDataNotFound); !errors.Is(result.Err, spi.ErrDataNotFound) {
+		t.Errorf("%+v", result)
+	}
+}
