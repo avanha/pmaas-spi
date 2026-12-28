@@ -31,6 +31,13 @@ type Config struct {
 	PollIntervalSeconds int
 	Schema              Schema
 
+	// CarryForwardLimit is how long a value is carried forward past the row that has it. When a range is bucketed, a bucket with no row
+	// of its own gets the previous value of each column, as long as the last row with a value is no older than this when the bucket
+	// starts; after that the bucket is empty, which is no data. It is for an entity whose rows are further apart than the buckets, for
+	// example one that writes only when something changes: give it its guaranteed row interval, and a little more. A zero value
+	// carries nothing forward, so an empty bucket is empty.
+	CarryForwardLimit time.Duration
+
 	// The following apply to ModePush only. A zero value takes the history provider's own default.
 	//
 	// PushDebounce is how long after a change is signaled the entity is sampled, restarted by each further signal, so
